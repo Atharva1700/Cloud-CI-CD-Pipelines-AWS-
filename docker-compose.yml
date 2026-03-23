@@ -1,0 +1,50 @@
+version: '3.8'
+
+networks:
+  aws-net:
+    driver: bridge
+
+services:
+
+  # ── LocalStack — simulates all AWS services locally ──────────────────────
+  localstack:
+    image: localstack/localstack:3.0
+    container_name: localstack
+    networks: [aws-net]
+    ports:
+      - "4566:4566"
+    environment:
+      - SERVICES=s3,lambda,glue,athena,iam,logs
+      - DEFAULT_REGION=us-east-1
+      - DEBUG=0
+      - DATA_DIR=/tmp/localstack/data
+    volumes:
+      - localstack-data:/tmp/localstack
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
+      interval: 10s
+      retries: 10
+
+  # ── Jenkins — CI/CD server ────────────────────────────────────────────────
+  jenkins:
+    image: jenkins/jenkins:lts-jdk17
+    container_name: jenkins
+    networks: [aws-net]
+    ports:
+      - "8085:8080"
+      - "50000:50000"
+    volumes:
+      - jenkins-data:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./:/workspace
+    environment:
+      - JAVA_OPTS=-Djenkins.install.runSetupWizard=false
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/login"]
+      interval: 15s
+      retries: 10
+
+volumes:
+  localstack-data:
+  jenkins-data:
