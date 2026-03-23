@@ -1,0 +1,117 @@
+pipeline {
+
+    agent any
+
+    environment {
+        AWS_ACCESS_KEY_ID     = "test"
+        AWS_SECRET_ACCESS_KEY = "test"
+        AWS_DEFAULT_REGION    = "us-east-1"
+        TF_VAR_project_name   = "ride-pipeline"
+    }
+
+    options {
+        timeout(time: 30, unit: "MINUTES")
+        buildDiscarder(logRotator(numToKeepStr: "10"))
+    }
+
+    stages {
+
+        // ── Stage 1 ──────────────────────────────────────────────────────────
+        stage("Checkout") {
+            steps {
+                echo "Checking out code from GitHub..."
+                checkout scm
+                echo "Code checked out at: ${env.GIT_COMMIT}"
+            }
+        }
+
+        // ── Stage 2 ──────────────────────────────────────────────────────────
+        stage("Test") {
+            steps {
+                echo "Installing dependencies..."
+                sh """
+                    pip install pytest boto3 faker pyspark==3.4.1 --quiet
+                """
+
+                echo "Running test suite..."
+                sh """
+                    cd /workspace
+                    python -m pytest tests/ -v --tb=short
+                """
+            }
+            post {
+                always {
+                    echo "Test stage complete"
+                }
+                failure {
+                    echo "TESTS FAILED — pipeline stopped. Fix failing tests before deploying."
+                }
+            }
+        }
+
+        // ── Stage 3 ──────────────────────────────────────────────────────────
+        stage("Terraform Plan") {
+            steps {
+                echo "Initializing Terraform..."
+                sh """
+                    cd /workspace/terraform
+                    terraform init -input=false
+                """
+
+                echo "Planning infrastructure changes..."
+                sh """
+                    cd /workspace/terraform
+                    terraform plan -input=false -out=tfplan
+                """
+
+                echo "Plan complete — review above before applying"
+            }
+        }
+
+        // ── Stage 4 ──────────────────────────────────────────────────────────
+        stage("Terraform Apply") {
+            steps {
+                echo "Applying infrastructure changes to LocalStack..."
+                sh """
+                    cd /workspace/terraform
+                    terraform apply -input=false -auto-approve tfplan
+                """
+                echo "Infrastructure deployed to LocalStack"
+            }
+            post {
+                failure {
+                    echo "Terraform apply failed — check LocalStack is running"
+                }
+            }
+        }
+
+        // ── Stage 5 ──────────────────────────────────────────────────────────
+        stage("Deploy") {
+            steps {
+                echo "Deploying Lambda and Glue scripts..."
+                sh """
+                    cd /workspace
+                    python jenkins/deploy.py
+                """
+                echo "Deployment complete"
+            }
+        }
+
+    }
+
+    post {
+        success {
+            echo "Pipeline succeeded — all stages green"
+            echo "LocalStack resources are live"
+            echo "Lambda is watching s3://ride-raw-data for CSV files"
+        }
+        failure {
+            echo "Pipeline FAILED — check the red stage above for details"
+        }
+        always {
+            echo "Pipeline finished — build number: ${env.BUILD_NUMBER}"
+        }
+    }
+}
+
+
